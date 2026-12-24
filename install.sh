@@ -3,7 +3,7 @@
 # install.sh —— 机械革命无界14 2026 键盘背光常亮 一键安装
 #
 # 用法:
-#   curl -fsSL <raw>/install.sh | sudo bash     # 在线一键安装
+#   curl -fsSL https://raw.githubusercontent.com/Nyu-demo/mechrevo-wujie14-kbd-always-on/main/install.sh | sudo bash   # 在线一键安装
 #   bash install.sh                              # 下载后在终端运行（非 root 会自动提权）
 #   bash install.sh --force                      # 跳过机型检查
 #
@@ -13,7 +13,7 @@
 #   3. 安装并启用 systemd 服务 kbd-always-on.service（每次开机执行）
 set -euo pipefail
 
-REPO_OWNER='__REPO_OWNER__'
+REPO_OWNER='Nyu-demo'
 REPO_NAME='mechrevo-wujie14-kbd-always-on'
 RAW_BASE="https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main"
 FORCE=0
