@@ -1,0 +1,11 @@
+[Unit]
+Description=键盘背光常亮 (固件 SKBT 写入超时=0xFF)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kbd-always-on
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+#
+# kbd-always-on —— 机械革命无界14 2026 (Lark4-LNL) 键盘背光常亮
+#
+# 原理：通过固件 ACPI WMI 方法 \_SB.EWMI.WMCD 的 SKBT 子功能，
+#       把 EC 里的背光超时字节 (KBTH) 写成 0xFF（常亮），
+#       同时保留用户当前的亮度档位 (KBTL)。
+#       EC 参数断电（冷启动）会复位，故由 systemd 服务每次开机执行。
+#
+# 读取: \_SB_.EWMI.WMCD 0x0 0x0 b030B0000  -> {RTNC, KBTL, KBTH, ...}
+# 写入: \_SB_.EWMI.WMCD 0x0 0x0 b030C<亮度><超时>
+#
+# 参见: docs/THEORY.md（技术细节）、docs/PITFALLS.md（踩坑记录）
+set -euo pipefail
+
+METHOD='\_SB_.EWMI.WMCD'
+PROC_ACPI_CALL='/proc/acpi/call'
+RETRY_READ=5       # 读取最大重试次数（EC 双读校验存在竞态）
+RETRY_VERIFY=3     # 写入后回读验证次数
+SLEEP_RETRY=0.3
+
+log() { printf '[kbd-always-on] %s\n' "$*"; }
+err() { printf '[kbd-always-on] 错误: %s\n' "$*" >&2; }
+
+# 发起一次 WMI 调用并输出原始返回。
+# $1 = buffer 参数（acpi_call 语法: b + 十六进制串）
+wmi_call() {
+  printf '%s 0x0 0x0 %s\n' "$METHOD" "$1" > "$PROC_ACPI_CALL"
+  cat "$PROC_ACPI_CALL"
+}
+
+# 解析返回：取最后一个 { ... } 作为返回体 {RTNC, KBTL, KBTH, ...}
+# 成功时设置全局 RTNC/KBTL/KBTH（去 0x 前缀、两位小写十六进制）
+parse_reply() {
+  local body clean
+  body=$(printf '%s' "$1" | grep -o '{[^}]*}' | tail -n1 || true)
+  [ -n "$body" ] || return 1
+  clean=$(printf '%s' "$body" | tr -d '{}\\ ')
+  [ -n "$clean" ] || return 1
+  local -a bytes
+  IFS=',' read -ra bytes <<< "$clean"
+  [ "${#bytes[@]}" -ge 3 ] || return 1
+  RTNC=$(printf '%02x' "$((16#${bytes[0]#0x}))" 2>/dev/null) || return 1
+  KBTL=$(printf '%02x' "$((16#${bytes[1]#0x}))" 2>/dev/null) || return 1
+  KBTH=$(printf '%02x' "$((16#${bytes[2]#0x}))" 2>/dev/null) || return 1
+  return 0
+}
+
+# 读取当前背光状态（带重试），成功返回 0 并填充 RTNC/KBTL/KBTH
+read_backlight() {
+  local i raw
+  for i in $(seq 1 "$RETRY_READ"); do
+    raw=$(wmi_call 'b030B0000' || true)
+    if parse_reply "$raw"; then
+      if [ "$RTNC" = "00" ]; then
+        return 0
+      fi
+      log "读取返回 RTNC=0x$RTNC（EC 校验竞态），重试 $i/$RETRY_READ"
+    else
+      log "返回解析失败: $raw — 重试 $i/$RETRY_READ"
+    fi
+    sleep "$SLEEP_RETRY"
+  done
+  return 1
+}
+
+main() {
+  if [ "$(id -u)" -ne 0 ]; then
+    err "需要 root 权限（写 /proc/acpi/call）"
+    exit 1
+  fi
+
+  if [ ! -e "$PROC_ACPI_CALL" ]; then
+    modprobe acpi_call 2>/dev/null || true
+  fi
+  if [ ! -e "$PROC_ACPI_CALL" ]; then
+    err "acpi_call 模块未加载。请先安装: sudo apt install acpi-call-dkms"
+    exit 1
+  fi
+
+  if ! read_backlight; then
+    err "读取键盘背光状态失败（机型是否匹配？见 README 适用范围）"
+    exit 1
+  fi
+  local level="$KBTL"
+  log "当前状态: 亮度档=0x$level, 超时=0x$KBTH"
+
+  # 写入：保持当前亮度档位，超时改为 0xFF（常亮）
+  wmi_call "b030C${level}FF" > /dev/null
+  log "已写入: b030C${level}FF（亮度=0x$level, 超时=0xFF 常亮）"
+
+  # 回读验证
+  local ok='' i
+  for i in $(seq 1 "$RETRY_VERIFY"); do
+    if read_backlight && [ "$KBTH" = "ff" ]; then
+      ok=1
+      break
+    fi
+    log "验证未通过（超时字节=0x${KBTH:-??}），重试 $i/$RETRY_VERIFY"
+    sleep "$SLEEP_RETRY"
+  done
+  if [ -z "$ok" ]; then
+    err "写入后回读验证失败"
+    exit 1
+  fi
+  log "验证通过: 亮度档=0x$KBTL, 超时=0x$KBTH（常亮）"
+}
+
+main "$@"

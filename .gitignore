@@ -1,0 +1,7 @@
+# 本地临时产物
+*.log
+*.tmp
+dsdt-work/
+acpi-investigation/
+ec_watch*.py
+askpass.sh
